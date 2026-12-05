@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using GoruntuSiniflandirici.Arayuz;
@@ -15,7 +16,10 @@ namespace GoruntuSiniflandirici
 {
     public partial class AnaForm : Form
     {
+        private readonly ModelEgitici egitici = new ModelEgitici();
         private VeriSeti veriSeti;
+        private bool veriSetiUygun;
+        private CancellationTokenSource egitimIptali;
 
         public AnaForm()
         {
@@ -30,7 +34,11 @@ namespace GoruntuSiniflandirici
             btnVeriSec.Click += BtnVeriSec_Click;
             nudEnFazla.ValueChanged += NudEnFazla_ValueChanged;
             dgvKategoriler.CellDoubleClick += DgvKategoriler_CellDoubleClick;
+            btnEgit.Click += BtnEgit_Click;
+            btnEgitimIptal.Click += BtnEgitimIptal_Click;
+            btnModelDisaAktar.Click += BtnModelDisaAktar_Click;
             Shown += AnaForm_Shown;
+            FormClosing += AnaForm_FormClosing;
         }
 
         private void ArayuzuHazirla()
@@ -48,6 +56,9 @@ namespace GoruntuSiniflandirici
             Tema.TabloyuSusle(dgvToplu);
             Tema.TabloyuSusle(dgvKategoriler);
             Tema.TabloyuSusle(dgvKarisiklik);
+            dgvKarisiklik.ColumnHeadersHeight = Tema.Olcekle(dgvKarisiklik, 24);
+            dgvKarisiklik.RowTemplate.Height = Tema.Olcekle(dgvKarisiklik, 21);
+            dgvKarisiklik.SelectionMode = DataGridViewSelectionMode.CellSelect;
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -79,6 +90,8 @@ namespace GoruntuSiniflandirici
 
         private async void AnaForm_Shown(object sender, EventArgs e)
         {
+            KayitliModeliGoster();
+
             string sonKlasor = AyarDeposu.Oku("VeriSeti");
             if (!string.IsNullOrEmpty(sonKlasor) && Directory.Exists(sonKlasor))
             {
@@ -111,7 +124,8 @@ namespace GoruntuSiniflandirici
 
                 List<string> sorunlar = VeriSetiOkuyucu.Sorunlar(okunan);
                 List<string> uyarilar = VeriSetiOkuyucu.Uyarilar(okunan);
-                btnEgit.Enabled = sorunlar.Count == 0;
+                veriSetiUygun = sorunlar.Count == 0;
+                btnEgit.Enabled = veriSetiUygun;
 
                 if (sorunlar.Count > 0)
                 {
@@ -133,6 +147,7 @@ namespace GoruntuSiniflandirici
             catch (Exception ex)
             {
                 veriSeti = null;
+                veriSetiUygun = false;
                 KategorileriGoster();
                 btnEgit.Enabled = false;
                 DurumYaz("Veri seti okunamadı.");
@@ -198,6 +213,299 @@ namespace GoruntuSiniflandirici
 
             KategoriBilgisi kategori = (KategoriBilgisi)dgvKategoriler.Rows[e.RowIndex].Tag;
             Process.Start(new ProcessStartInfo { FileName = kategori.Klasor, UseShellExecute = true });
+        }
+
+        private async void BtnEgit_Click(object sender, EventArgs e)
+        {
+            if (veriSeti == null || !veriSetiUygun || egitimIptali != null)
+            {
+                return;
+            }
+
+            EgitimAyarlari ayarlar;
+            try
+            {
+                ayarlar = new EgitimAyarlari((ModelMimarisi)cmbMimari.SelectedIndex, (int)nudEpoch.Value,
+                    (int)nudTestOrani.Value, (int)nudEnFazla.Value);
+            }
+            catch (ArgumentException ex)
+            {
+                MessageBox.Show(ex.Message, "Geçersiz Ayar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            egitimIptali = new CancellationTokenSource();
+            EgitimArayuzunuAyarla(true);
+            lstEgitimKaydi.Items.Clear();
+            grafikEgitim.Temizle(ayarlar.Epoch);
+            TestSonuclariniTemizle();
+            prgEgitim.Value = 0;
+
+            Progress<EgitimIlerlemesi> ilerleme = new Progress<EgitimIlerlemesi>(EgitimIlerlemesiGeldi);
+            try
+            {
+                ModelBilgisi bilgi = await egitici.EgitAsync(veriSeti, ayarlar, ilerleme, egitimIptali.Token);
+                TestSonuclariniGoster(bilgi);
+                ModelDurumunuGoster(bilgi);
+                DurumYaz("Model eğitildi, test doğruluğu " + ModelBilgisi.Yuzde(bilgi.Dogruluk) + ".");
+            }
+            catch (OperationCanceledException)
+            {
+                KayitliModeliGoster();
+                KayitEkle("Eğitim kullanıcı tarafından iptal edildi");
+                lblEgitimDurum.Text = ModelDeposu.KayitliModelVar ? "Eğitim iptal edildi, önceki model korunuyor." : "Eğitim iptal edildi.";
+                prgEgitim.Value = 0;
+                DurumYaz("Eğitim iptal edildi.");
+            }
+            catch (Exception ex)
+            {
+                KayitliModeliGoster();
+                KayitEkle("Hata: " + ex.Message);
+                lblEgitimDurum.Text = "Eğitim başarısız oldu.";
+                prgEgitim.Value = 0;
+                DurumYaz("Eğitim başarısız oldu.");
+                MessageBox.Show("Model eğitilirken bir hata oluştu:\n\n" + ex.Message, "Eğitim Hatası",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                prgEgitim.Belirsiz = false;
+                egitimIptali.Dispose();
+                egitimIptali = null;
+                EgitimArayuzunuAyarla(false);
+            }
+        }
+
+        private void BtnEgitimIptal_Click(object sender, EventArgs e)
+        {
+            if (egitimIptali == null)
+            {
+                return;
+            }
+
+            btnEgitimIptal.Enabled = false;
+            lblEgitimDurum.Text = "İptal ediliyor...";
+            egitimIptali.Cancel();
+        }
+
+        private void EgitimArayuzunuAyarla(bool egitimSuruyor)
+        {
+            btnEgit.Enabled = !egitimSuruyor && veriSetiUygun;
+            btnEgitimIptal.Enabled = egitimSuruyor;
+            btnVeriSec.Enabled = !egitimSuruyor;
+            cmbMimari.Enabled = !egitimSuruyor;
+            nudEpoch.Enabled = !egitimSuruyor;
+            nudTestOrani.Enabled = !egitimSuruyor;
+            nudEnFazla.Enabled = !egitimSuruyor;
+            btnModelDisaAktar.Enabled = !egitimSuruyor && ModelDeposu.KayitliModelVar;
+        }
+
+        private void EgitimIlerlemesiGeldi(EgitimIlerlemesi bildirim)
+        {
+            if (!string.IsNullOrEmpty(bildirim.Durum))
+            {
+                lblEgitimDurum.Text = bildirim.Durum;
+                DurumYaz(bildirim.Durum);
+                prgEgitim.Belirsiz = bildirim.Belirsiz;
+            }
+            if (bildirim.Yuzde >= 0)
+            {
+                prgEgitim.Value = bildirim.Yuzde;
+            }
+            if (bildirim.Kayit != null)
+            {
+                KayitEkle(bildirim.Kayit);
+            }
+            if (bildirim.EpochTamamlandi)
+            {
+                grafikEgitim.NoktaEkle(bildirim.EgitimDogrulugu, bildirim.DogrulamaDogrulugu);
+            }
+        }
+
+        private void KayitEkle(string metin)
+        {
+            lstEgitimKaydi.Items.Add(DateTime.Now.ToString("HH:mm:ss") + "  " + metin);
+            lstEgitimKaydi.TopIndex = lstEgitimKaydi.Items.Count - 1;
+        }
+
+        private void KayitliModeliGoster()
+        {
+            ModelBilgisi bilgi = ModelDeposu.KayitliModelVar ? ModelBilgisi.Oku(ModelDeposu.VarsayilanModelYolu) : null;
+            if (bilgi == null)
+            {
+                TestSonuclariniTemizle();
+                return;
+            }
+
+            TestSonuclariniGoster(bilgi);
+            ModelDurumunuGoster(bilgi);
+            lblEgitimDurum.Text = "Son eğitim: " + bilgi.EgitimTarihi.ToString("dd.MM.yyyy HH:mm") + " (" + bilgi.VeriSeti + " veri seti)";
+        }
+
+        private void ModelDurumunuGoster(ModelBilgisi bilgi)
+        {
+            lblModelDurumu.Text = "● Model hazır";
+            lblModelDurumu.ForeColor = Tema.Basari;
+            lblModelOzeti.Text = bilgi.Mimari + " · " + bilgi.Kategoriler.Count + " kategori\nTest doğruluğu " + ModelBilgisi.Yuzde(bilgi.Dogruluk);
+        }
+
+        private void TestSonuclariniTemizle()
+        {
+            metrikDogruluk.Deger = "-";
+            metrikMakro.Deger = "-";
+            metrikLogLoss.Deger = "-";
+            dgvKarisiklik.Rows.Clear();
+            dgvKarisiklik.Columns.Clear();
+            lblModelKayit.Text = "Model henüz eğitilmedi.";
+            btnModelDisaAktar.Enabled = false;
+        }
+
+        private void TestSonuclariniGoster(ModelBilgisi bilgi)
+        {
+            metrikDogruluk.Deger = ModelBilgisi.Yuzde(bilgi.Dogruluk);
+            metrikMakro.Deger = ModelBilgisi.Yuzde(bilgi.MakroDogruluk);
+            metrikLogLoss.Deger = bilgi.LogLoss.ToString("0.000");
+            KarisiklikMatrisiniGoster(bilgi);
+
+            lblModelKayit.Text = bilgi.TestGoruntuSayisi + " test, " + bilgi.EgitimGoruntuSayisi + " eğitim görüntüsü · " +
+                bilgi.TamamlananEpoch + "/" + bilgi.IstenenEpoch + " epoch · " + ModelBilgisi.SureYazisi(bilgi.EgitimSuresiSaniye) + " · " +
+                bilgi.EgitimTarihi.ToString("dd.MM.yyyy HH:mm");
+            btnModelDisaAktar.Enabled = ModelDeposu.KayitliModelVar && egitimIptali == null;
+        }
+
+        private void KarisiklikMatrisiniGoster(ModelBilgisi bilgi)
+        {
+            dgvKarisiklik.Rows.Clear();
+            dgvKarisiklik.Columns.Clear();
+
+            int kategoriSayisi = bilgi.Kategoriler.Count;
+            if (bilgi.KarisiklikMatrisi.Count != kategoriSayisi)
+            {
+                return;
+            }
+
+            foreach (string kategori in bilgi.Kategoriler)
+            {
+                SutunEkle(kategori);
+            }
+            SutunEkle("Başarı");
+
+            Color dogruArka = Color.FromArgb(223, 246, 221);
+            Color yanlisArka = Color.FromArgb(253, 231, 233);
+            for (int i = 0; i < kategoriSayisi; i++)
+            {
+                List<int> satirDegerleri = bilgi.KarisiklikMatrisi[i];
+                int satirToplami = 0;
+                foreach (int deger in satirDegerleri)
+                {
+                    satirToplami += deger;
+                }
+
+                int satirNo = dgvKarisiklik.Rows.Add();
+                DataGridViewRow satir = dgvKarisiklik.Rows[satirNo];
+                satir.HeaderCell.Value = bilgi.Kategoriler[i];
+
+                for (int j = 0; j < kategoriSayisi && j < satirDegerleri.Count; j++)
+                {
+                    DataGridViewCell hucre = satir.Cells[j];
+                    hucre.Value = satirDegerleri[j];
+                    if (i == j)
+                    {
+                        HucreRenklendir(hucre, dogruArka, Tema.Basari);
+                    }
+                    else if (satirDegerleri[j] > 0)
+                    {
+                        HucreRenklendir(hucre, yanlisArka, Tema.Tehlike);
+                    }
+                    else
+                    {
+                        HucreRenklendir(hucre, Tema.Kart, Tema.MetinSoluk);
+                    }
+                }
+
+                double basari = satirToplami > 0 ? (double)satirDegerleri[i] / satirToplami : 0;
+                DataGridViewCell basariHucresi = satir.Cells[kategoriSayisi];
+                basariHucresi.Value = ModelBilgisi.Yuzde(basari);
+                HucreRenklendir(basariHucresi, Tema.Kart, Tema.MetinBirincil);
+            }
+
+            dgvKarisiklik.ClearSelection();
+            dgvKarisiklik.CurrentCell = null;
+        }
+
+        private void SutunEkle(string baslik)
+        {
+            DataGridViewTextBoxColumn sutun = new DataGridViewTextBoxColumn();
+            sutun.HeaderText = baslik;
+            sutun.SortMode = DataGridViewColumnSortMode.NotSortable;
+            sutun.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            sutun.HeaderCell.Style.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            dgvKarisiklik.Columns.Add(sutun);
+        }
+
+        private static void HucreRenklendir(DataGridViewCell hucre, Color arka, Color yazi)
+        {
+            hucre.Style.BackColor = arka;
+            hucre.Style.ForeColor = yazi;
+            hucre.Style.SelectionBackColor = arka;
+            hucre.Style.SelectionForeColor = yazi;
+        }
+
+        private void BtnModelDisaAktar_Click(object sender, EventArgs e)
+        {
+            if (!ModelDeposu.KayitliModelVar)
+            {
+                MessageBox.Show("Dışa aktarılacak bir model yok. Önce modeli eğitin.", "Model Yok",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            dlgKaydet.Title = "Modeli dışa aktar";
+            dlgKaydet.Filter = "ML.NET modeli|*.zip";
+            dlgKaydet.FileName = "model.zip";
+            dlgKaydet.OverwritePrompt = true;
+            string sonKlasor = AyarDeposu.Oku("DisaAktarmaKlasoru");
+            if (!string.IsNullOrEmpty(sonKlasor) && Directory.Exists(sonKlasor))
+            {
+                dlgKaydet.InitialDirectory = sonKlasor;
+            }
+
+            if (dlgKaydet.ShowDialog() != DialogResult.OK)
+            {
+                return;
+            }
+
+            try
+            {
+                ModelDeposu.DisaAktar(ModelDeposu.VarsayilanModelYolu, dlgKaydet.FileName);
+                AyarDeposu.Kaydet("DisaAktarmaKlasoru", Path.GetDirectoryName(dlgKaydet.FileName));
+                KayitEkle("Model dışa aktarıldı: " + dlgKaydet.FileName);
+                DurumYaz("Model dışa aktarıldı.");
+                MessageBox.Show("Model kaydedildi:\n" + dlgKaydet.FileName + "\n\nModel bilgileri de yanına kaydedildi:\n" +
+                    ModelBilgisi.BilgiDosyasiYolu(dlgKaydet.FileName), "Model Dışa Aktarıldı",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                MessageBox.Show("Model kaydedilemedi:\n" + ex.Message, "Hata", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        private void AnaForm_FormClosing(object sender, FormClosingEventArgs e)
+        {
+            if (egitimIptali == null)
+            {
+                return;
+            }
+
+            DialogResult cevap = MessageBox.Show("Model eğitimi sürüyor. Eğitim iptal edilip uygulama kapatılsın mı?",
+                "Eğitim Sürüyor", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            if (cevap != DialogResult.Yes)
+            {
+                e.Cancel = true;
+                return;
+            }
+            egitimIptali.Cancel();
         }
 
         private void ResimAlani_Paint(object sender, PaintEventArgs e)
