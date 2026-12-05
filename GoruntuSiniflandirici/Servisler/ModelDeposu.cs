@@ -8,7 +8,34 @@ namespace GoruntuSiniflandirici.Servisler
     {
         public static readonly string VarsayilanModelYolu = Path.Combine(AyarDeposu.UygulamaKlasoru, "model.zip");
 
+        public static readonly string UygulamaIleGelenModelYolu = Path.Combine(AppContext.BaseDirectory, "Model", "model.zip");
+
+        private const string EtkinModelAnahtari = "ModelYolu";
+
         public static bool KayitliModelVar => File.Exists(VarsayilanModelYolu);
+
+        public static string BaslangicModeliYolu()
+        {
+            string secilen = AyarDeposu.Oku(EtkinModelAnahtari);
+            if (!string.IsNullOrEmpty(secilen) && File.Exists(secilen))
+            {
+                return secilen;
+            }
+            if (File.Exists(VarsayilanModelYolu))
+            {
+                return VarsayilanModelYolu;
+            }
+            if (File.Exists(UygulamaIleGelenModelYolu))
+            {
+                return UygulamaIleGelenModelYolu;
+            }
+            return null;
+        }
+
+        public static void EtkinModeliHatirla(string modelYolu)
+        {
+            AyarDeposu.Kaydet(EtkinModelAnahtari, modelYolu);
+        }
 
         public static void DisaAktar(string kaynakModelYolu, string hedefModelYolu)
         {

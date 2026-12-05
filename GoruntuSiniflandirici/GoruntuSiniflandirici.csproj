@@ -19,4 +19,9 @@
     <PackageReference Include="SciSharp.TensorFlow.Redist" Version="2.16.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="..\Model\model.zip" Link="Model\model.zip" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\Model\model.zip')" />
+    <None Include="..\Model\model.json" Link="Model\model.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\Model\model.json')" />
+  </ItemGroup>
+
 </Project>

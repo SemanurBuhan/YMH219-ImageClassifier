@@ -7,6 +7,31 @@ namespace GoruntuSiniflandirici.Servisler
 {
     public static class GoruntuDonusturucu
     {
+        private static readonly string[] DesteklenenUzantilar = { ".jpg", ".jpeg", ".png", ".bmp", ".gif" };
+
+        public static bool UzantiDestekleniyorMu(string dosyaYolu)
+        {
+            string uzanti = Path.GetExtension(dosyaYolu);
+            foreach (string desteklenen in DesteklenenUzantilar)
+            {
+                if (string.Equals(uzanti, desteklenen, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public static Image EkranIcinYukle(string dosyaYolu)
+        {
+            byte[] veri = File.ReadAllBytes(dosyaYolu);
+            using (MemoryStream akis = new MemoryStream(veri))
+            using (Image resim = Image.FromStream(akis))
+            {
+                return new Bitmap(resim);
+            }
+        }
+
         public static byte[] JpegOlarakOku(string dosyaYolu)
         {
             if (!File.Exists(dosyaYolu))

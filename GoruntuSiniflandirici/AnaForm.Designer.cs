@@ -828,7 +828,7 @@ namespace GoruntuSiniflandirici
             this.dgvKarisiklik.MultiSelect = false;
             this.dgvKarisiklik.Name = "dgvKarisiklik";
             this.dgvKarisiklik.ReadOnly = true;
-            this.dgvKarisiklik.RowHeadersWidth = 110;
+            this.dgvKarisiklik.RowHeadersWidth = 124;
             this.dgvKarisiklik.RowHeadersWidthSizeMode = System.Windows.Forms.DataGridViewRowHeadersWidthSizeMode.DisableResizing;
             this.dgvKarisiklik.SelectionMode = System.Windows.Forms.DataGridViewSelectionMode.FullRowSelect;
             this.dgvKarisiklik.Size = new System.Drawing.Size(600, 134);

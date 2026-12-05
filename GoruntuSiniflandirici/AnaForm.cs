@@ -17,6 +17,9 @@ namespace GoruntuSiniflandirici
     public partial class AnaForm : Form
     {
         private readonly ModelEgitici egitici = new ModelEgitici();
+        private readonly ModelTahminci tahminci = new ModelTahminci();
+        private string sonGorselYolu;
+        private bool tahminSuruyor;
         private VeriSeti veriSeti;
         private bool veriSetiUygun;
         private CancellationTokenSource egitimIptali;
@@ -37,8 +40,16 @@ namespace GoruntuSiniflandirici
             btnEgit.Click += BtnEgit_Click;
             btnEgitimIptal.Click += BtnEgitimIptal_Click;
             btnModelDisaAktar.Click += BtnModelDisaAktar_Click;
+            btnGorselSec.Click += BtnGorselSec_Click;
+            btnTahminTemizle.Click += BtnTahminTemizle_Click;
+            btnModelYukle.Click += BtnModelYukle_Click;
+            picGorsel.DragEnter += Gorsel_DragEnter;
+            picGorsel.DragDrop += Gorsel_DragDrop;
+            kartGorsel.DragEnter += Gorsel_DragEnter;
+            kartGorsel.DragDrop += Gorsel_DragDrop;
             Shown += AnaForm_Shown;
             FormClosing += AnaForm_FormClosing;
+            FormClosed += AnaForm_FormClosed;
         }
 
         private void ArayuzuHazirla()
@@ -59,6 +70,10 @@ namespace GoruntuSiniflandirici
             dgvKarisiklik.ColumnHeadersHeight = Tema.Olcekle(dgvKarisiklik, 24);
             dgvKarisiklik.RowTemplate.Height = Tema.Olcekle(dgvKarisiklik, 21);
             dgvKarisiklik.SelectionMode = DataGridViewSelectionMode.CellSelect;
+            picGorsel.AllowDrop = true;
+            kartGorsel.AllowDrop = true;
+            btnTahminTemizle.Enabled = false;
+            ModelDurumunuGoster();
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -91,6 +106,17 @@ namespace GoruntuSiniflandirici
         private async void AnaForm_Shown(object sender, EventArgs e)
         {
             KayitliModeliGoster();
+
+            string modelYolu = ModelDeposu.BaslangicModeliYolu();
+            if (modelYolu != null)
+            {
+                await ModeliYukleAsync(modelYolu, false);
+                if (!ModelDeposu.KayitliModelVar && tahminci.Bilgi != null)
+                {
+                    TestSonuclariniGoster(tahminci.Bilgi);
+                    lblEgitimDurum.Text = "Hazır model yüklendi, sonuçlar bu modelin eğitimine ait.";
+                }
+            }
 
             string sonKlasor = AyarDeposu.Oku("VeriSeti");
             if (!string.IsNullOrEmpty(sonKlasor) && Directory.Exists(sonKlasor))
@@ -246,7 +272,10 @@ namespace GoruntuSiniflandirici
             {
                 ModelBilgisi bilgi = await egitici.EgitAsync(veriSeti, ayarlar, ilerleme, egitimIptali.Token);
                 TestSonuclariniGoster(bilgi);
-                ModelDurumunuGoster(bilgi);
+                if (await ModeliYukleAsync(ModelDeposu.VarsayilanModelYolu, true))
+                {
+                    ModelDeposu.EtkinModeliHatirla(ModelDeposu.VarsayilanModelYolu);
+                }
                 DurumYaz("Model eğitildi, test doğruluğu " + ModelBilgisi.Yuzde(bilgi.Dogruluk) + ".");
             }
             catch (OperationCanceledException)
@@ -338,15 +367,243 @@ namespace GoruntuSiniflandirici
             }
 
             TestSonuclariniGoster(bilgi);
-            ModelDurumunuGoster(bilgi);
             lblEgitimDurum.Text = "Son eğitim: " + bilgi.EgitimTarihi.ToString("dd.MM.yyyy HH:mm") + " (" + bilgi.VeriSeti + " veri seti)";
         }
 
-        private void ModelDurumunuGoster(ModelBilgisi bilgi)
+        private async Task<bool> ModeliYukleAsync(string modelYolu, bool hataGoster)
         {
+            lblModelDurumu.Text = "● Model yükleniyor...";
+            lblModelDurumu.ForeColor = Tema.Uyari;
+            lblModelOzeti.Text = Path.GetFileName(modelYolu);
+            DurumYaz("Model yükleniyor...");
+            btnModelYukle.Enabled = false;
+
+            try
+            {
+                await Task.Run(() => tahminci.Yukle(modelYolu));
+                DurumYaz("Model yüklendi: " + Path.GetFileName(modelYolu));
+                return true;
+            }
+            catch (Exception ex)
+            {
+                DurumYaz("Model yüklenemedi.");
+                if (hataGoster)
+                {
+                    MessageBox.Show("Model yüklenemedi:\n\n" + ex.Message, "Model Yüklenemedi",
+                        MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+                return false;
+            }
+            finally
+            {
+                ModelDurumunuGoster();
+                btnModelYukle.Enabled = !tahminSuruyor;
+            }
+        }
+
+        private void ModelDurumunuGoster()
+        {
+            if (!tahminci.Hazir)
+            {
+                lblModelDurumu.Text = "● Model yüklenmedi";
+                lblModelDurumu.ForeColor = Tema.Tehlike;
+                lblModelOzeti.Text = "Önce modeli eğitin ya da yükleyin.";
+                lblModelBilgi.Text = "Model yüklenmedi. Model Eğitimi sayfasından bir model eğitin ya da hazır bir model (.zip) yükleyin.";
+                return;
+            }
+
+            ModelBilgisi bilgi = tahminci.Bilgi;
+            string kategoriSayisi = tahminci.Kategoriler.Count + " kategori";
+            string dosyaAdi = Path.GetFileName(tahminci.ModelYolu);
             lblModelDurumu.Text = "● Model hazır";
             lblModelDurumu.ForeColor = Tema.Basari;
-            lblModelOzeti.Text = bilgi.Mimari + " · " + bilgi.Kategoriler.Count + " kategori\nTest doğruluğu " + ModelBilgisi.Yuzde(bilgi.Dogruluk);
+
+            if (bilgi != null)
+            {
+                lblModelOzeti.Text = bilgi.Mimari + " · " + kategoriSayisi + "\nTest doğruluğu " + ModelBilgisi.Yuzde(bilgi.Dogruluk);
+                lblModelBilgi.Text = "Model: " + dosyaAdi + " · " + bilgi.Mimari + "\nTest doğruluğu " + ModelBilgisi.Yuzde(bilgi.Dogruluk) +
+                    " · " + bilgi.EgitimTarihi.ToString("dd.MM.yyyy") + "\n" + string.Join(", ", tahminci.Kategoriler);
+            }
+            else
+            {
+                lblModelOzeti.Text = kategoriSayisi + "\n" + dosyaAdi;
+                lblModelBilgi.Text = "Model: " + dosyaAdi + "\n" + string.Join(", ", tahminci.Kategoriler);
+            }
+        }
+
+        private async void BtnModelYukle_Click(object sender, EventArgs e)
+        {
+            if (dlgModelAc.ShowDialog() != DialogResult.OK)
+            {
+                return;
+            }
+
+            if (await ModeliYukleAsync(dlgModelAc.FileName, true))
+            {
+                ModelDeposu.EtkinModeliHatirla(dlgModelAc.FileName);
+                if (sonGorselYolu != null && File.Exists(sonGorselYolu))
+                {
+                    await GorseliTahminEtAsync(sonGorselYolu);
+                }
+            }
+        }
+
+        private async void BtnGorselSec_Click(object sender, EventArgs e)
+        {
+            string sonKlasor = AyarDeposu.Oku("GorselKlasoru");
+            if (!string.IsNullOrEmpty(sonKlasor) && Directory.Exists(sonKlasor))
+            {
+                dlgGorselAc.InitialDirectory = sonKlasor;
+            }
+
+            if (dlgGorselAc.ShowDialog() != DialogResult.OK)
+            {
+                return;
+            }
+
+            AyarDeposu.Kaydet("GorselKlasoru", Path.GetDirectoryName(dlgGorselAc.FileName));
+            await GorseliTahminEtAsync(dlgGorselAc.FileName);
+        }
+
+        private void BtnTahminTemizle_Click(object sender, EventArgs e)
+        {
+            ResmiDegistir(picGorsel, null);
+            sonGorselYolu = null;
+            lblDosyaAdi.Text = "Henüz görüntü seçilmedi";
+            SonucuTemizle();
+            btnTahminTemizle.Enabled = false;
+            DurumYaz("Hazır.");
+        }
+
+        private void Gorsel_DragEnter(object sender, DragEventArgs e)
+        {
+            string dosya = SuruklenenDosya(e);
+            e.Effect = dosya != null && !tahminSuruyor && GoruntuDonusturucu.UzantiDestekleniyorMu(dosya)
+                ? DragDropEffects.Copy
+                : DragDropEffects.None;
+        }
+
+        private async void Gorsel_DragDrop(object sender, DragEventArgs e)
+        {
+            string dosya = SuruklenenDosya(e);
+            if (dosya != null)
+            {
+                await GorseliTahminEtAsync(dosya);
+            }
+        }
+
+        private static string SuruklenenDosya(DragEventArgs e)
+        {
+            if (e.Data == null || !e.Data.GetDataPresent(DataFormats.FileDrop))
+            {
+                return null;
+            }
+
+            string[] dosyalar = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (dosyalar == null || dosyalar.Length == 0 || !File.Exists(dosyalar[0]))
+            {
+                return null;
+            }
+            return dosyalar[0];
+        }
+
+        private async Task GorseliTahminEtAsync(string dosyaYolu)
+        {
+            if (tahminSuruyor)
+            {
+                return;
+            }
+
+            Image resim;
+            try
+            {
+                resim = GoruntuDonusturucu.EkranIcinYukle(dosyaYolu);
+            }
+            catch (Exception ex) when (ex is IOException || ex is ArgumentException || ex is OutOfMemoryException || ex is UnauthorizedAccessException)
+            {
+                MessageBox.Show("Görüntü açılamadı. Dosya bozuk ya da desteklenmeyen bir biçimde olabilir.\n\n" + Path.GetFileName(dosyaYolu),
+                    "Geçersiz Görüntü", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            ResmiDegistir(picGorsel, resim);
+            sonGorselYolu = dosyaYolu;
+            lblDosyaAdi.Text = Path.GetFileName(dosyaYolu) + "  ·  " + resim.Width + " × " + resim.Height + " piksel";
+            btnTahminTemizle.Enabled = true;
+            SonucuTemizle();
+
+            if (!tahminci.Hazir)
+            {
+                lblTahmin.Text = "Model yok";
+                lblGuven.Text = "Tahmin için önce bir model eğitin ya da yükleyin.";
+                return;
+            }
+
+            tahminSuruyor = true;
+            btnGorselSec.Enabled = false;
+            btnModelYukle.Enabled = false;
+            lblTahmin.Text = "Tahmin ediliyor...";
+            lblTahmin.ForeColor = Tema.MetinIkincil;
+            prgGuven.Belirsiz = true;
+            DurumYaz("Tahmin ediliyor...");
+
+            try
+            {
+                TahminSonucu sonuc = await Task.Run(() => tahminci.TahminEt(dosyaYolu));
+                prgGuven.Belirsiz = false;
+                SonucuGoster(sonuc);
+                DurumYaz("Tahmin: " + sonuc.Kategori + " (" + ModelBilgisi.Yuzde(sonuc.Guven) + ")");
+            }
+            catch (Exception ex)
+            {
+                prgGuven.Belirsiz = false;
+                SonucuTemizle();
+                lblTahmin.Text = "Tahmin yapılamadı";
+                DurumYaz("Tahmin yapılamadı.");
+                MessageBox.Show("Görüntü sınıflandırılamadı:\n\n" + ex.Message, "Tahmin Hatası",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                tahminSuruyor = false;
+                btnGorselSec.Enabled = true;
+                btnModelYukle.Enabled = true;
+            }
+        }
+
+        private void SonucuGoster(TahminSonucu sonuc)
+        {
+            lblTahmin.Text = sonuc.Kategori;
+            lblTahmin.ForeColor = sonuc.DusukGuven ? Tema.Uyari : Tema.MetinBirincil;
+            lblGuven.Text = "Güven skoru: " + ModelBilgisi.Yuzde(sonuc.Guven) + (sonuc.DusukGuven ? "  ·  model emin değil" : "");
+            prgGuven.Renk = sonuc.Guven >= 0.8f ? Tema.Basari : sonuc.DusukGuven ? Tema.Uyari : Tema.Vurgu;
+            prgGuven.Value = (int)Math.Round(sonuc.Guven * 100);
+            grafikOlasilik.Goster(sonuc.Olasiliklar);
+            lblTahminSuresi.Text = "Tahmin süresi: " + sonuc.SureMs.ToString("0") + " ms" +
+                (sonuc.DusukGuven ? "  ·  Görüntü bu kategorilerden biri olmayabilir." : "");
+        }
+
+        private void SonucuTemizle()
+        {
+            lblTahmin.Text = "-";
+            lblTahmin.ForeColor = Tema.MetinBirincil;
+            lblGuven.Text = "Güven skoru: -";
+            prgGuven.Value = 0;
+            grafikOlasilik.Temizle();
+            lblTahminSuresi.Text = "Tahmin süresi: -";
+        }
+
+        private static void ResmiDegistir(PictureBox alan, Image yeniResim)
+        {
+            Image eski = alan.Image;
+            alan.Image = yeniResim;
+            eski?.Dispose();
+            alan.Invalidate();
+        }
+
+        private void AnaForm_FormClosed(object sender, FormClosedEventArgs e)
+        {
+            tahminci.Dispose();
         }
 
         private void TestSonuclariniTemizle()
@@ -389,6 +646,7 @@ namespace GoruntuSiniflandirici
                 SutunEkle(kategori);
             }
             SutunEkle("Başarı");
+            SatirBasligiGenisliginiAyarla(bilgi.Kategoriler);
 
             Color dogruArka = Color.FromArgb(223, 246, 221);
             Color yanlisArka = Color.FromArgb(253, 231, 233);
@@ -431,6 +689,17 @@ namespace GoruntuSiniflandirici
 
             dgvKarisiklik.ClearSelection();
             dgvKarisiklik.CurrentCell = null;
+        }
+
+        private void SatirBasligiGenisliginiAyarla(List<string> kategoriler)
+        {
+            Font yazi = dgvKarisiklik.RowHeadersDefaultCellStyle.Font ?? dgvKarisiklik.Font;
+            int enGenis = 0;
+            foreach (string kategori in kategoriler)
+            {
+                enGenis = Math.Max(enGenis, TextRenderer.MeasureText(kategori, yazi).Width);
+            }
+            dgvKarisiklik.RowHeadersWidth = Math.Min(dgvKarisiklik.Width / 3, enGenis + Tema.Olcekle(dgvKarisiklik, 40));
         }
 
         private void SutunEkle(string baslik)
