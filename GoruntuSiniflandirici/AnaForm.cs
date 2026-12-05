@@ -2,9 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using GoruntuSiniflandirici.Arayuz;
+using GoruntuSiniflandirici.Kontroller;
 using GoruntuSiniflandirici.Modeller;
 using GoruntuSiniflandirici.Servisler;
 
@@ -17,14 +20,61 @@ namespace GoruntuSiniflandirici
         public AnaForm()
         {
             InitializeComponent();
-            cmbMimari.SelectedIndex = 0;
-            btnEgit.Enabled = false;
+            ArayuzuHazirla();
 
-            picGorsel.Paint += PicGorsel_Paint;
+            navTahmin.Click += NavButon_Click;
+            navToplu.Click += NavButon_Click;
+            navEgitim.Click += NavButon_Click;
+            picGorsel.Paint += ResimAlani_Paint;
+            picOnizleme.Paint += ResimAlani_Paint;
             btnVeriSec.Click += BtnVeriSec_Click;
             nudEnFazla.ValueChanged += NudEnFazla_ValueChanged;
-            lvKategoriler.DoubleClick += LvKategoriler_DoubleClick;
+            dgvKategoriler.CellDoubleClick += DgvKategoriler_CellDoubleClick;
             Shown += AnaForm_Shown;
+        }
+
+        private void ArayuzuHazirla()
+        {
+            try
+            {
+                Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            }
+            catch (Exception)
+            {
+            }
+
+            lblLogo.Font = Tema.IkonFontu(20f);
+            cmbMimari.SelectedIndex = 0;
+            Tema.TabloyuSusle(dgvToplu);
+            Tema.TabloyuSusle(dgvKategoriler);
+            Tema.TabloyuSusle(dgvKarisiklik);
+        }
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            PencereStili.Uygula(Handle, Tema.Arkaplan);
+        }
+
+        private void NavButon_Click(object sender, EventArgs e)
+        {
+            SayfaGoster((NavButon)sender);
+        }
+
+        private void SayfaGoster(NavButon secilen)
+        {
+            navTahmin.Secili = secilen == navTahmin;
+            navToplu.Secili = secilen == navToplu;
+            navEgitim.Secili = secilen == navEgitim;
+
+            pnlTahmin.Visible = navTahmin.Secili;
+            pnlToplu.Visible = navToplu.Secili;
+            pnlEgitim.Visible = navEgitim.Secili;
+        }
+
+        private void DurumYaz(string metin)
+        {
+            lblDurum.Text = metin;
         }
 
         private async void AnaForm_Shown(object sender, EventArgs e)
@@ -48,7 +98,7 @@ namespace GoruntuSiniflandirici
 
         private async Task VeriSetiniYukleAsync(string klasor, bool uyarilariGoster)
         {
-            lblDurum.Text = "Veri seti okunuyor...";
+            DurumYaz("Veri seti okunuyor...");
             btnVeriSec.Enabled = false;
             Cursor = Cursors.WaitCursor;
 
@@ -65,14 +115,14 @@ namespace GoruntuSiniflandirici
 
                 if (sorunlar.Count > 0)
                 {
-                    lblDurum.Text = "Seçilen veri seti eğitime uygun değil.";
+                    DurumYaz("Seçilen veri seti eğitime uygun değil.");
                     MessageBox.Show("Bu klasörle model eğitilemez:\n\n- " + string.Join("\n- ", sorunlar) +
                         "\n\nKlasör yapısı şöyle olmalı:\nVeriSeti\\Kategori1\\resim1.jpg\nVeriSeti\\Kategori2\\resim1.jpg",
                         "Veri Seti Uygun Değil", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
                 else
                 {
-                    lblDurum.Text = "Veri seti hazır: " + okunan.KategoriSayisi + " kategori, " + okunan.ToplamGoruntu.ToString("N0") + " görüntü.";
+                    DurumYaz("Veri seti hazır: " + okunan.KategoriSayisi + " kategori, " + okunan.ToplamGoruntu.ToString("N0") + " görüntü.");
                     if (uyarilariGoster && uyarilar.Count > 0)
                     {
                         MessageBox.Show("Veri seti okundu, yalnız şunlara dikkat:\n\n- " + string.Join("\n- ", uyarilar),
@@ -85,7 +135,7 @@ namespace GoruntuSiniflandirici
                 veriSeti = null;
                 KategorileriGoster();
                 btnEgit.Enabled = false;
-                lblDurum.Text = "Veri seti okunamadı.";
+                DurumYaz("Veri seti okunamadı.");
                 MessageBox.Show("Veri seti okunamadı:\n" + ex.Message, "Hata", MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally
@@ -97,12 +147,10 @@ namespace GoruntuSiniflandirici
 
         private void KategorileriGoster()
         {
-            lvKategoriler.BeginUpdate();
-            lvKategoriler.Items.Clear();
+            dgvKategoriler.Rows.Clear();
 
             if (veriSeti == null)
             {
-                lvKategoriler.EndUpdate();
                 lblVeriYolu.Text = "Her kategori için ayrı bir alt klasör olmalı (klasör adı = kategori adı).";
                 lblVeriOzet.Text = "Toplam: -";
                 return;
@@ -110,16 +158,15 @@ namespace GoruntuSiniflandirici
 
             foreach (KategoriBilgisi kategori in veriSeti.Kategoriler)
             {
-                ListViewItem satir = new ListViewItem(kategori.Ad);
-                satir.SubItems.Add(kategori.GoruntuSayisi.ToString("N0"));
+                int satirNo = dgvKategoriler.Rows.Add(kategori.Ad, kategori.GoruntuSayisi.ToString("N0"));
+                DataGridViewRow satir = dgvKategoriler.Rows[satirNo];
                 satir.Tag = kategori;
                 if (kategori.GoruntuSayisi < VeriSetiOkuyucu.EnAzGoruntu)
                 {
-                    satir.ForeColor = Color.Firebrick;
+                    satir.DefaultCellStyle.ForeColor = Tema.Tehlike;
                 }
-                lvKategoriler.Items.Add(satir);
             }
-            lvKategoriler.EndUpdate();
+            dgvKategoriler.ClearSelection();
 
             lblVeriYolu.Text = veriSeti.Klasor;
             OzetiGuncelle();
@@ -142,29 +189,46 @@ namespace GoruntuSiniflandirici
             OzetiGuncelle();
         }
 
-        private void LvKategoriler_DoubleClick(object sender, EventArgs e)
+        private void DgvKategoriler_CellDoubleClick(object sender, DataGridViewCellEventArgs e)
         {
-            if (lvKategoriler.SelectedItems.Count == 0)
+            if (e.RowIndex < 0)
             {
                 return;
             }
 
-            KategoriBilgisi kategori = (KategoriBilgisi)lvKategoriler.SelectedItems[0].Tag;
+            KategoriBilgisi kategori = (KategoriBilgisi)dgvKategoriler.Rows[e.RowIndex].Tag;
             Process.Start(new ProcessStartInfo { FileName = kategori.Klasor, UseShellExecute = true });
         }
 
-        private void PicGorsel_Paint(object sender, PaintEventArgs e)
+        private void ResimAlani_Paint(object sender, PaintEventArgs e)
         {
-            if (picGorsel.Image != null)
+            PictureBox alan = (PictureBox)sender;
+            if (alan.Image != null)
             {
                 return;
             }
 
-            using (Font yazi = new Font("Segoe UI", 12f))
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int bosluk = Tema.Olcekle(alan, 8);
+            RectangleF cerceve = new RectangleF(bosluk, bosluk, alan.Width - bosluk * 2 - 1, alan.Height - bosluk * 2 - 1);
+            using (GraphicsPath yol = Tema.YuvarlakDikdortgen(cerceve, Tema.Olcekle(alan, 8)))
+            using (Pen kalem = new Pen(Color.FromArgb(200, 200, 200), 1.5f))
             {
-                TextRenderer.DrawText(e.Graphics, "Bir görüntü seçin\nya da buraya sürükleyip bırakın",
-                    yazi, picGorsel.ClientRectangle, Color.Gainsboro,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
+                kalem.DashStyle = DashStyle.Dash;
+                g.DrawPath(kalem, yol);
+            }
+
+            bool buyuk = alan == picGorsel;
+            Rectangle ikonAlani = new Rectangle(0, 0, alan.Width, alan.Height / 2 + Tema.Olcekle(alan, buyuk ? 4 : 10));
+            TextRenderer.DrawText(g, "", Tema.IkonFontu(buyuk ? 28f : 20f), ikonAlani, Tema.MetinSoluk,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.Bottom);
+
+            if (buyuk)
+            {
+                Rectangle yaziAlani = new Rectangle(0, alan.Height / 2 + Tema.Olcekle(alan, 12), alan.Width, Tema.Olcekle(alan, 44));
+                TextRenderer.DrawText(g, "Bir görüntü seçin ya da buraya sürükleyip bırakın", Font, yaziAlani, Tema.MetinIkincil,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.WordBreak);
             }
         }
     }

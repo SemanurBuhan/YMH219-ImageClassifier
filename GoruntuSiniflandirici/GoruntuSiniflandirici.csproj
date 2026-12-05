@@ -10,6 +10,7 @@
     <RootNamespace>GoruntuSiniflandirici</RootNamespace>
     <AssemblyName>GoruntuSiniflandirici</AssemblyName>
     <Authors>Semanur Buhan</Authors>
+    <ApplicationIcon>Assets\uygulama.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
