@@ -479,10 +479,10 @@ namespace GoruntuSiniflandirici
             this.lvKategoriler.TabIndex = 2;
             this.lvKategoriler.UseCompatibleStateImageBehavior = false;
             this.lvKategoriler.View = System.Windows.Forms.View.Details;
-            this.lblVeriOzet.AutoSize = true;
             this.lblVeriOzet.Font = new System.Drawing.Font("Segoe UI", 9.5F, System.Drawing.FontStyle.Bold);
             this.lblVeriOzet.Location = new System.Drawing.Point(12, 270);
             this.lblVeriOzet.Name = "lblVeriOzet";
+            this.lblVeriOzet.Size = new System.Drawing.Size(306, 22);
             this.lblVeriOzet.TabIndex = 3;
             this.lblVeriOzet.Text = "Toplam: -";
             this.grpAyarlar.Font = new System.Drawing.Font("Segoe UI", 10F, System.Drawing.FontStyle.Bold);
