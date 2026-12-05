@@ -1,0 +1,57 @@
+{
+  "Mimari": "MobileNet V2",
+  "VeriSeti": "flower_photos",
+  "Kategoriler": [
+    "Ayçiçeği",
+    "Gül",
+    "Karahindiba",
+    "Lale",
+    "Papatya"
+  ],
+  "IstenenEpoch": 50,
+  "TamamlananEpoch": 21,
+  "EgitimGoruntuSayisi": 2935,
+  "TestGoruntuSayisi": 735,
+  "Dogruluk": 0.8938775510204081,
+  "MakroDogruluk": 0.8912813242094739,
+  "LogLoss": 0.3565235170539588,
+  "KarisiklikMatrisi": [
+    [
+      130,
+      1,
+      4,
+      2,
+      3
+    ],
+    [
+      4,
+      110,
+      3,
+      9,
+      2
+    ],
+    [
+      2,
+      1,
+      170,
+      1,
+      6
+    ],
+    [
+      5,
+      12,
+      2,
+      136,
+      5
+    ],
+    [
+      1,
+      5,
+      7,
+      3,
+      111
+    ]
+  ],
+  "EgitimSuresiSaniye": 56,
+  "EgitimTarihi": "2026-12-05T23:40:56.4196503+03:00"
+}
