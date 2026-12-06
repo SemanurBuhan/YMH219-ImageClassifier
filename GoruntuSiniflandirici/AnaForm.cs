@@ -20,6 +20,10 @@ namespace GoruntuSiniflandirici
         private readonly ModelTahminci tahminci = new ModelTahminci();
         private string sonGorselYolu;
         private bool tahminSuruyor;
+        private string topluKlasor;
+        private List<string> topluDosyalar = new List<string>();
+        private TopluTahminOzeti sonTopluOzet;
+        private CancellationTokenSource topluIptal;
         private VeriSeti veriSeti;
         private bool veriSetiUygun;
         private CancellationTokenSource egitimIptali;
@@ -47,6 +51,14 @@ namespace GoruntuSiniflandirici
             picGorsel.DragDrop += Gorsel_DragDrop;
             kartGorsel.DragEnter += Gorsel_DragEnter;
             kartGorsel.DragDrop += Gorsel_DragDrop;
+            btnKlasorSec.Click += BtnKlasorSec_Click;
+            chkAltKlasor.CheckedChanged += ChkAltKlasor_CheckedChanged;
+            btnTopluBaslat.Click += BtnTopluBaslat_Click;
+            btnTopluIptal.Click += BtnTopluIptal_Click;
+            btnCsvKaydet.Click += BtnCsvKaydet_Click;
+            btnRaporKaydet.Click += BtnRaporKaydet_Click;
+            dgvToplu.SelectionChanged += DgvToplu_SelectionChanged;
+            dgvToplu.CellDoubleClick += DgvToplu_CellDoubleClick;
             Shown += AnaForm_Shown;
             FormClosing += AnaForm_FormClosing;
             FormClosed += AnaForm_FormClosed;
@@ -73,6 +85,10 @@ namespace GoruntuSiniflandirici
             picGorsel.AllowDrop = true;
             kartGorsel.AllowDrop = true;
             btnTahminTemizle.Enabled = false;
+            colGuven.DefaultCellStyle.Format = "P1";
+            colGuven.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+            colSonuc.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleCenter;
+            btnTopluBaslat.Enabled = false;
             ModelDurumunuGoster();
         }
 
@@ -116,6 +132,12 @@ namespace GoruntuSiniflandirici
                     TestSonuclariniGoster(tahminci.Bilgi);
                     lblEgitimDurum.Text = "Hazır model yüklendi, sonuçlar bu modelin eğitimine ait.";
                 }
+            }
+
+            string sonTopluKlasor = AyarDeposu.Oku("TopluKlasor");
+            if (!string.IsNullOrEmpty(sonTopluKlasor) && Directory.Exists(sonTopluKlasor))
+            {
+                TopluKlasoruAyarla(sonTopluKlasor);
             }
 
             string sonKlasor = AyarDeposu.Oku("VeriSeti");
@@ -397,7 +419,7 @@ namespace GoruntuSiniflandirici
             finally
             {
                 ModelDurumunuGoster();
-                btnModelYukle.Enabled = !tahminSuruyor;
+                btnModelYukle.Enabled = !tahminSuruyor && topluIptal == null;
             }
         }
 
@@ -542,6 +564,7 @@ namespace GoruntuSiniflandirici
             tahminSuruyor = true;
             btnGorselSec.Enabled = false;
             btnModelYukle.Enabled = false;
+            btnTopluBaslat.Enabled = false;
             lblTahmin.Text = "Tahmin ediliyor...";
             lblTahmin.ForeColor = Tema.MetinIkincil;
             prgGuven.Belirsiz = true;
@@ -567,7 +590,8 @@ namespace GoruntuSiniflandirici
             {
                 tahminSuruyor = false;
                 btnGorselSec.Enabled = true;
-                btnModelYukle.Enabled = true;
+                btnModelYukle.Enabled = topluIptal == null;
+                btnTopluBaslat.Enabled = topluIptal == null && topluDosyalar.Count > 0;
             }
         }
 
@@ -604,6 +628,267 @@ namespace GoruntuSiniflandirici
         private void AnaForm_FormClosed(object sender, FormClosedEventArgs e)
         {
             tahminci.Dispose();
+        }
+
+        private void BtnKlasorSec_Click(object sender, EventArgs e)
+        {
+            dlgKlasor.Description = "Tahmin edilecek görüntülerin bulunduğu klasörü seçin";
+            if (!string.IsNullOrEmpty(topluKlasor) && Directory.Exists(topluKlasor))
+            {
+                dlgKlasor.SelectedPath = topluKlasor;
+            }
+
+            if (dlgKlasor.ShowDialog() != DialogResult.OK)
+            {
+                return;
+            }
+
+            AyarDeposu.Kaydet("TopluKlasor", dlgKlasor.SelectedPath);
+            TopluKlasoruAyarla(dlgKlasor.SelectedPath);
+        }
+
+        private void ChkAltKlasor_CheckedChanged(object sender, EventArgs e)
+        {
+            if (!string.IsNullOrEmpty(topluKlasor) && topluIptal == null)
+            {
+                TopluKlasoruAyarla(topluKlasor);
+            }
+        }
+
+        private void TopluKlasoruAyarla(string klasor)
+        {
+            topluKlasor = klasor;
+            lblKlasor.Text = klasor;
+            try
+            {
+                topluDosyalar = TopluTahminServisi.GoruntuleriBul(klasor, chkAltKlasor.Checked);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                topluDosyalar = new List<string>();
+                MessageBox.Show("Klasör okunamadı:\n\n" + ex.Message, "Hata", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+
+            lblTopluDurum.Text = topluDosyalar.Count == 0
+                ? "Bu klasörde desteklenen görüntü bulunamadı (jpg, jpeg, png, bmp, gif)."
+                : topluDosyalar.Count.ToString("N0") + " görüntü bulundu. Başlat'a basarak hepsini sınıflandırabilirsiniz.";
+            prgToplu.Value = 0;
+            btnTopluBaslat.Enabled = topluDosyalar.Count > 0 && !tahminSuruyor;
+        }
+
+        private async void BtnTopluBaslat_Click(object sender, EventArgs e)
+        {
+            if (topluDosyalar.Count == 0 || topluIptal != null)
+            {
+                return;
+            }
+            if (!tahminci.Hazir)
+            {
+                MessageBox.Show("Toplu tahmin için önce bir model eğitin ya da yükleyin.", "Model Yok",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            topluIptal = new CancellationTokenSource();
+            sonTopluOzet = null;
+            TopluArayuzunuAyarla(true);
+            dgvToplu.Rows.Clear();
+            ResmiDegistir(picOnizleme, null);
+            lblOzet.Text = "Tahmin sürüyor...";
+            prgToplu.Maximum = topluDosyalar.Count;
+            prgToplu.Value = 0;
+
+            TopluTahminServisi servis = new TopluTahminServisi(tahminci);
+            Progress<TopluTahminSatiri> ilerleme = new Progress<TopluTahminSatiri>(TopluSatirGeldi);
+            try
+            {
+                TopluTahminOzeti ozet = await servis.CalistirAsync(topluKlasor, topluDosyalar, ilerleme, topluIptal.Token);
+                sonTopluOzet = ozet;
+                lblOzet.Text = KisaOzet(ozet);
+                string durum = (ozet.IptalEdildi ? "İptal edildi: " : "Tamamlandı: ") + ozet.Islenen + "/" + ozet.ToplamDosya +
+                    " görüntü, " + ModelBilgisi.SureYazisi(ozet.Sure.TotalSeconds) +
+                    (ozet.Dogruluk.HasValue ? ", doğruluk " + ModelBilgisi.Yuzde(ozet.Dogruluk.Value) : "") + ".";
+                lblTopluDurum.Text = durum;
+                DurumYaz(durum);
+            }
+            catch (Exception ex)
+            {
+                lblTopluDurum.Text = "Toplu tahmin yapılamadı.";
+                lblOzet.Text = "Toplu tahmin yapılamadı.";
+                MessageBox.Show("Toplu tahmin sırasında hata oluştu:\n\n" + ex.Message, "Hata",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                topluIptal.Dispose();
+                topluIptal = null;
+                TopluArayuzunuAyarla(false);
+            }
+        }
+
+        private void BtnTopluIptal_Click(object sender, EventArgs e)
+        {
+            if (topluIptal != null)
+            {
+                btnTopluIptal.Enabled = false;
+                lblTopluDurum.Text = "İptal ediliyor...";
+                topluIptal.Cancel();
+            }
+        }
+
+        private void TopluArayuzunuAyarla(bool suruyor)
+        {
+            btnKlasorSec.Enabled = !suruyor;
+            chkAltKlasor.Enabled = !suruyor;
+            btnTopluBaslat.Enabled = !suruyor && topluDosyalar.Count > 0;
+            btnTopluIptal.Enabled = suruyor;
+            bool sonucVar = !suruyor && sonTopluOzet != null && sonTopluOzet.Islenen > 0;
+            btnCsvKaydet.Enabled = sonucVar;
+            btnRaporKaydet.Enabled = sonucVar;
+            btnModelYukle.Enabled = !suruyor && !tahminSuruyor;
+            btnGorselSec.Enabled = !suruyor;
+        }
+
+        private void TopluSatirGeldi(TopluTahminSatiri satir)
+        {
+            int satirNo = dgvToplu.Rows.Add(
+                satir.GoreceliYol,
+                satir.Basarili ? satir.Tahmin : "—",
+                satir.Basarili ? (object)(double)satir.Guven : null,
+                satir.GercekKategori ?? "-",
+                satir.SonucMetni);
+
+            DataGridViewRow tabloSatiri = dgvToplu.Rows[satirNo];
+            tabloSatiri.Tag = satir;
+
+            DataGridViewCell sonucHucresi = tabloSatiri.Cells[colSonuc.Index];
+            if (!satir.Basarili)
+            {
+                sonucHucresi.Style.ForeColor = Tema.Uyari;
+                sonucHucresi.ToolTipText = satir.Hata;
+            }
+            else if (satir.DogruMu == true)
+            {
+                sonucHucresi.Style.ForeColor = Tema.Basari;
+            }
+            else if (satir.DogruMu == false)
+            {
+                sonucHucresi.Style.ForeColor = Tema.Tehlike;
+            }
+            else
+            {
+                sonucHucresi.Style.ForeColor = Tema.MetinSoluk;
+            }
+
+            if (satir.DusukGuven)
+            {
+                tabloSatiri.Cells[colGuven.Index].Style.ForeColor = Tema.Uyari;
+                tabloSatiri.Cells[colGuven.Index].ToolTipText = "Düşük güven: model bu tahminden emin değil.";
+            }
+
+            if (dgvToplu.Visible && dgvToplu.DisplayedRowCount(false) > 0)
+            {
+                dgvToplu.FirstDisplayedScrollingRowIndex = satirNo;
+            }
+            prgToplu.Value = satir.Sira;
+            lblTopluDurum.Text = satir.Sira + "/" + satir.Toplam + "  ·  " + satir.GoreceliYol + "  →  " +
+                (satir.Basarili ? satir.Tahmin + " (" + ModelBilgisi.Yuzde(satir.Guven) + ")" : "okunamadı");
+        }
+
+        private static string KisaOzet(TopluTahminOzeti ozet)
+        {
+            return "İşlenen     : " + ozet.Islenen + " / " + ozet.ToplamDosya + "\n" +
+                "Okunamayan  : " + ozet.Hatali + "\n" +
+                "Ort. güven  : " + ModelBilgisi.Yuzde(ozet.OrtalamaGuven) + "\n" +
+                "Düşük güven : " + ozet.DusukGuvenli + "\n" +
+                "Doğruluk    : " + (ozet.Dogruluk.HasValue
+                    ? ModelBilgisi.Yuzde(ozet.Dogruluk.Value) + " (" + ozet.Dogru + "/" + ozet.Etiketli + ")"
+                    : "- (etiket yok)") + "\n" +
+                "Süre        : " + ModelBilgisi.SureYazisi(ozet.Sure.TotalSeconds) + "\n" +
+                "Görüntü başı: " + ozet.OrtalamaSureMs.ToString("0") + " ms";
+        }
+
+        private void DgvToplu_SelectionChanged(object sender, EventArgs e)
+        {
+            TopluTahminSatiri satir = dgvToplu.CurrentRow?.Tag as TopluTahminSatiri;
+            if (satir == null)
+            {
+                return;
+            }
+
+            try
+            {
+                ResmiDegistir(picOnizleme, GoruntuDonusturucu.EkranIcinYukle(satir.DosyaYolu));
+            }
+            catch (Exception ex) when (ex is IOException || ex is ArgumentException || ex is OutOfMemoryException || ex is UnauthorizedAccessException)
+            {
+                ResmiDegistir(picOnizleme, null);
+            }
+        }
+
+        private async void DgvToplu_CellDoubleClick(object sender, DataGridViewCellEventArgs e)
+        {
+            if (e.RowIndex < 0 || topluIptal != null)
+            {
+                return;
+            }
+
+            TopluTahminSatiri satir = dgvToplu.Rows[e.RowIndex].Tag as TopluTahminSatiri;
+            if (satir != null && File.Exists(satir.DosyaYolu))
+            {
+                SayfaGoster(navTahmin);
+                await GorseliTahminEtAsync(satir.DosyaYolu);
+            }
+        }
+
+        private void BtnCsvKaydet_Click(object sender, EventArgs e)
+        {
+            SonucuDosyayaKaydet("CSV dosyası (Excel)|*.csv", "toplu_tahmin_sonuclari.csv",
+                yol => SonucDisaAktarici.CsvKaydet(yol, sonTopluOzet));
+        }
+
+        private void BtnRaporKaydet_Click(object sender, EventArgs e)
+        {
+            SonucuDosyayaKaydet("Metin dosyası|*.txt", "toplu_tahmin_raporu.txt",
+                yol => SonucDisaAktarici.RaporKaydet(yol, sonTopluOzet));
+        }
+
+        private void SonucuDosyayaKaydet(string filtre, string varsayilanAd, Action<string> kaydet)
+        {
+            if (sonTopluOzet == null)
+            {
+                return;
+            }
+
+            dlgKaydet.Title = "Sonuçları kaydet";
+            dlgKaydet.Filter = filtre;
+            dlgKaydet.FileName = varsayilanAd;
+            dlgKaydet.OverwritePrompt = true;
+            string sonKlasor = AyarDeposu.Oku("SonucKlasoru");
+            dlgKaydet.InitialDirectory = !string.IsNullOrEmpty(sonKlasor) && Directory.Exists(sonKlasor) ? sonKlasor : "";
+
+            if (dlgKaydet.ShowDialog() != DialogResult.OK)
+            {
+                return;
+            }
+
+            try
+            {
+                kaydet(dlgKaydet.FileName);
+                AyarDeposu.Kaydet("SonucKlasoru", Path.GetDirectoryName(dlgKaydet.FileName));
+                DurumYaz("Kaydedildi: " + Path.GetFileName(dlgKaydet.FileName));
+                DialogResult cevap = MessageBox.Show("Dosya kaydedildi:\n" + dlgKaydet.FileName + "\n\nŞimdi açılsın mı?",
+                    "Kaydedildi", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+                if (cevap == DialogResult.Yes)
+                {
+                    Process.Start(new ProcessStartInfo(dlgKaydet.FileName) { UseShellExecute = true });
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is System.ComponentModel.Win32Exception)
+            {
+                MessageBox.Show("Dosya kaydedilemedi ya da açılamadı:\n\n" + ex.Message, "Hata",
+                    MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void TestSonuclariniTemizle()
@@ -762,6 +1047,7 @@ namespace GoruntuSiniflandirici
 
         private void AnaForm_FormClosing(object sender, FormClosingEventArgs e)
         {
+            topluIptal?.Cancel();
             if (egitimIptali == null)
             {
                 return;
